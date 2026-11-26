@@ -8,7 +8,11 @@ export const config = {
   port: Number(process.env.PORT ?? 3001),
   nodeEnv: process.env.NODE_ENV ?? 'development',
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
-  databasePath: process.env.DATABASE_PATH ?? path.resolve(process.cwd(), 'data', 'proofloop.db'),
+  databasePath:
+    process.env.DATABASE_PATH ??
+    (process.env.VERCEL
+      ? '/tmp/proofloop.db'
+      : path.resolve(process.cwd(), 'data', 'proofloop.db')),
   geminiApiKey: (process.env.GEMINI_API_KEY ?? '').trim(),
   geminiModel: (process.env.GEMINI_MODEL ?? 'gemini-2.5-flash').trim(),
   maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES ?? 102400),
