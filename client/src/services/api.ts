@@ -116,16 +116,21 @@ export const api = {
     declaredLevel: 'beginner' | 'intermediate' | 'familiar';
     notes?: string;
   }) =>
-    requestJson<{ declaredSkills: DeclaredSkillDTO[] }>('/skills/declared', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ declaredSkills: DeclaredSkillDTO[] }>(
+      '/skills/declared',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      () => demoFallback.declareSkill(payload)
+    ),
 
   removeDeclaredSkill: (skillId: number) =>
     requestJson<{ removed: boolean; declaredSkills: DeclaredSkillDTO[] }>(
       `/skills/declared/${skillId}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      () => demoFallback.removeDeclaredSkill(skillId)
     ),
 
   getGaps: () =>
@@ -144,18 +149,26 @@ export const api = {
     gapId?: number;
     difficulty?: 'beginner' | 'intermediate' | 'advanced';
   }) =>
-    requestJson<{ challenge: ChallengeDTO }>('/challenges/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ challenge: ChallengeDTO }>(
+      '/challenges/generate',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      () => demoFallback.generateChallenge(payload)
+    ),
 
   updateChallengeStatus: (id: number, status: 'not_started' | 'in_progress') =>
-    requestJson<{ challenge: ChallengeDTO }>(`/challenges/${id}/status`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    }),
+    requestJson<{ challenge: ChallengeDTO }>(
+      `/challenges/${id}/status`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status }),
+      },
+      () => demoFallback.updateChallengeStatus(id, status)
+    ),
 
   submitChallenge: (
     id: number,
@@ -171,11 +184,18 @@ export const api = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }
+      },
+      () => demoFallback.submitChallenge(id, payload)
     ),
 
   resetDemoData: () =>
-    requestJson<{ reset: boolean; message: string; dashboard: DashboardResponse }>('/demo/reset', {
-      method: 'POST',
-    }),
+    requestJson<{ reset: boolean; message: string; dashboard: DashboardResponse }>(
+      '/demo/reset',
+      { method: 'POST' },
+      () => ({
+        reset: true,
+        message: 'Fictional demo profile restored.',
+        dashboard: demoFallback.getDashboard(),
+      })
+    ),
 };

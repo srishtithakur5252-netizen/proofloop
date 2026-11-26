@@ -689,4 +689,111 @@ export const demoFallback = {
     DEMO_SUBMISSIONS.unshift(newSub);
     return { submission: newSub };
   },
+
+  declareSkill(payload: {
+    skillSlug: string;
+    declaredLevel: 'beginner' | 'intermediate' | 'familiar';
+    notes?: string;
+  }): { declaredSkills: DeclaredSkillDTO[] } {
+    const existing = DEMO_DECLARED.find((d) => d.skillSlug === payload.skillSlug);
+    if (existing) {
+      existing.declaredLevel = payload.declaredLevel;
+      existing.notes = payload.notes ?? '';
+    } else {
+      DEMO_DECLARED.push({
+        id: Date.now(),
+        skillId: Date.now(),
+        skillSlug: payload.skillSlug,
+        skillName: payload.skillSlug
+          .split('-')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' '),
+        category: 'Technical',
+        declaredLevel: payload.declaredLevel,
+        notes: payload.notes ?? '',
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return { declaredSkills: [...DEMO_DECLARED] };
+  },
+
+  removeDeclaredSkill(skillId: number): { removed: boolean; declaredSkills: DeclaredSkillDTO[] } {
+    const idx = DEMO_DECLARED.findIndex((d) => d.skillId === skillId);
+    if (idx >= 0) DEMO_DECLARED.splice(idx, 1);
+    return { removed: true, declaredSkills: [...DEMO_DECLARED] };
+  },
+
+  generateChallenge(payload: {
+    skillSlug?: string;
+    difficulty?: 'beginner' | 'intermediate' | 'advanced';
+  }): { challenge: ChallengeDTO } {
+    const slug = payload.skillSlug ?? 'java-inheritance';
+    const label = slug
+      .split('-')
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+    const created: ChallengeDTO = {
+      id: Date.now(),
+      studentId: 1,
+      skillId: 99,
+      skillSlug: slug,
+      skillName: label,
+      title: `Targeted Proof Challenge: ${label}`,
+      skillTested: label,
+      problemStatement: `Write a clean, modular implementation demonstrating ${label} with edge-case handling.`,
+      requirements: [
+        `Implement core logic directly demonstrating ${label}.`,
+        'Include modular functions/methods and boundary validation.',
+      ],
+      expectedLearningOutcome: `Generate verifiable submission evidence for ${label}.`,
+      difficulty: payload.difficulty ?? 'beginner',
+      acceptanceCriteria: [
+        'Defines structured functions, methods, or classes.',
+        'Includes explicit conditional or boundary validation.',
+      ],
+      hints: ['Keep your solution focused and readable (15–40 lines).'],
+      status: 'not_started',
+      starterLanguage: slug.startsWith('python') ? 'Python' : slug.startsWith('frontend') ? 'JavaScript' : 'Java',
+      generatedMode: 'demo',
+      isDemoSample: false,
+      createdAt: new Date().toISOString(),
+      latestSubmission: null,
+    };
+    DEMO_CHALLENGES.unshift(created);
+    return { challenge: created };
+  },
+
+  updateChallengeStatus(id: number, status: 'not_started' | 'in_progress'): { challenge: ChallengeDTO } {
+    const found = DEMO_CHALLENGES.find((c) => c.id === id) ?? DEMO_CHALLENGES[0];
+    if (found && found.status !== 'completed') {
+      found.status = status;
+    }
+    return { challenge: { ...found } };
+  },
+
+  submitChallenge(
+    id: number,
+    payload: { language: SupportedLanguage; filename: string; codeContent: string }
+  ): { challenge: ChallengeDTO; passed: boolean; newEvidenceCount: number } {
+    const found = DEMO_CHALLENGES.find((c) => c.id === id) ?? DEMO_CHALLENGES[0];
+    const passed = payload.codeContent.trim().length >= 25;
+    found.status = passed ? 'completed' : 'in_progress';
+    found.latestSubmission = {
+      id: Date.now(),
+      language: payload.language,
+      filename: payload.filename,
+      passed,
+      feedback: passed
+        ? `Passed all ${found.acceptanceCriteria.length} acceptance checks in Demo Analyzer. Skill evidence recorded for ${found.skillTested}.`
+        : 'Please provide a complete implementation meeting the acceptance criteria.',
+      criteriaResults: found.acceptanceCriteria.map((criterion) => ({
+        criterion,
+        met: passed,
+        observation: passed ? 'Verified in submitted code.' : 'Additional implementation required.',
+      })),
+      analysisMode: 'demo',
+      createdAt: new Date().toISOString(),
+    };
+    return { challenge: { ...found }, passed, newEvidenceCount: passed ? 1 : 0 };
+  },
 };
