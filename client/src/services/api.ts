@@ -1,3 +1,4 @@
+import { demoFallback } from '../data/demoFallback';
 import {
   ChallengeDTO,
   DashboardResponse,
@@ -24,23 +25,40 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, init);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message = data?.error?.message ?? `Request failed (${res.status})`;
-    const code = data?.error?.code ?? 'API_ERROR';
-    throw new ApiClientError(message, res.status, code);
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  fallback?: () => T
+): Promise<T> {
+  try {
+    const res = await fetch(`${API_BASE}${path}`, init);
+    const contentType = res.headers.get('content-type') ?? '';
+    if (contentType.includes('text/html')) {
+      if (fallback) return fallback();
+      throw new ApiClientError('Backend API is unavailable in static preview.', 503, 'STATIC_PREVIEW');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const message = data?.error?.message ?? `Request failed (${res.status})`;
+      const code = data?.error?.code ?? 'API_ERROR';
+      throw new ApiClientError(message, res.status, code);
+    }
+    return data as T;
+  } catch (err) {
+    if (err instanceof ApiClientError) throw err;
+    if (fallback) return fallback();
+    throw err;
   }
-  return data as T;
 }
 
 export const api = {
-  getDashboard: () => requestJson<DashboardResponse>('/dashboard'),
+  getDashboard: () => requestJson<DashboardResponse>('/dashboard', undefined, () => demoFallback.getDashboard()),
 
-  listSubmissions: () => requestJson<{ submissions: SubmissionDTO[] }>('/submissions'),
+  listSubmissions: () =>
+    requestJson<{ submissions: SubmissionDTO[] }>('/submissions', undefined, () => demoFallback.listSubmissions()),
 
-  getSubmission: (id: number) => requestJson<{ submission: SubmissionDTO }>(`/submissions/${id}`),
+  getSubmission: (id: number) =>
+    requestJson<{ submission: SubmissionDTO }>(`/submissions/${id}`, undefined, () => demoFallback.getSubmission(id)),
 
   createSubmission: (payload: {
     projectName: string;
@@ -49,11 +67,15 @@ export const api = {
     description: string;
     codeContent: string;
   }) =>
-    requestJson<{ submission: SubmissionDTO }>('/submissions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ submission: SubmissionDTO }>(
+      '/submissions',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      () => demoFallback.createDemoSubmission(payload)
+    ),
 
   uploadSubmissionFile: (formData: FormData) =>
     requestJson<{ submission: SubmissionDTO }>('/submissions', {
@@ -62,23 +84,29 @@ export const api = {
     }),
 
   analyzeSubmission: (id: number, mode?: 'live' | 'demo') =>
-    requestJson<{ submission: SubmissionDTO }>(`/submissions/${id}/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mode ? { mode } : {}),
-    }),
+    requestJson<{ submission: SubmissionDTO }>(
+      `/submissions/${id}/analyze`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mode ? { mode } : {}),
+      },
+      () => demoFallback.getSubmission(id)
+    ),
 
   deleteSubmission: (id: number) =>
-    requestJson<{ deleted: boolean; id: number }>(`/submissions/${id}`, {
-      method: 'DELETE',
-    }),
+    requestJson<{ deleted: boolean; id: number }>(
+      `/submissions/${id}`,
+      { method: 'DELETE' },
+      () => ({ deleted: true, id })
+    ),
 
   getSkillsAndGraph: () =>
     requestJson<{
       skills: SkillSummaryDTO[];
       clusters: GraphClusterNodeDTO[];
       evidenceRecords: EvidenceRecordDTO[];
-    }>('/skills'),
+    }>('/skills', undefined, () => demoFallback.getSkillsAndGraph()),
 
   getSkillDetail: (idOrSlug: string | number) =>
     requestJson<{ skill: SkillSummaryDTO }>(`/skills/${idOrSlug}`),
@@ -106,9 +134,10 @@ export const api = {
       verifiedSkillCount: number;
       partialSkillCount: number;
       gaps: EvidenceGapDTO[];
-    }>('/gaps'),
+    }>('/gaps', undefined, () => demoFallback.getGaps()),
 
-  listChallenges: () => requestJson<{ challenges: ChallengeDTO[] }>('/challenges'),
+  listChallenges: () =>
+    requestJson<{ challenges: ChallengeDTO[] }>('/challenges', undefined, () => demoFallback.listChallenges()),
 
   generateChallenge: (payload: {
     skillSlug?: string;
