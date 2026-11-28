@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmDialogProps {
@@ -22,6 +22,21 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    cancelBtnRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, busy, onCancel]);
+
   if (!open) return null;
 
   return (
@@ -30,6 +45,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
+      aria-describedby="confirm-dialog-desc"
     >
       <div className="w-full max-w-md rounded-xl bg-[#0D1322] border border-slate-800 shadow-2xl p-6">
         <div className="flex items-start justify-between gap-4">
@@ -57,10 +73,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           </button>
         </div>
 
-        <p className="mt-3 text-sm text-slate-400 leading-relaxed">{description}</p>
+        <p id="confirm-dialog-desc" className="mt-3 text-sm text-slate-400 leading-relaxed">
+          {description}
+        </p>
 
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
+            ref={cancelBtnRef}
             type="button"
             onClick={onCancel}
             disabled={busy}

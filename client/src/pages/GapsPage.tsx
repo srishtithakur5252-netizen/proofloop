@@ -172,7 +172,9 @@ export const GapsPage: React.FC = () => {
                 <select
                   aria-label="Declared familiarity level"
                   value={newLevel}
-                  onChange={(e) => setNewLevel(e.target.value as any)}
+                  onChange={(e) =>
+                    setNewLevel(e.target.value as DeclaredSkillDTO['declaredLevel'])
+                  }
                   className="flex-1 px-3 py-2 rounded-xl bg-[#070B14] border border-slate-800 text-xs text-slate-200 focus:border-blue-500 focus:outline-none"
                 >
                   <option value="beginner">Beginner</option>

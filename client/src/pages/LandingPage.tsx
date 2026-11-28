@@ -32,43 +32,69 @@ export const LandingPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100">
+    <div className="min-h-screen bg-[#070B14] text-slate-100 animate-page-enter">
+      <a
+        href="#landing-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-blue-600 focus:text-white focus:text-sm focus:font-medium"
+      >
+        Skip to main content
+      </a>
+
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/70 bg-[#070B14]/85 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <Link to="/" aria-label="ProofLoop home">
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070B14]/85 backdrop-blur-xl supports-[backdrop-filter]:bg-[#070B14]/75">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <Link
+            to="/"
+            aria-label="ProofLoop home"
+            className="transition-transform duration-200 hover:scale-[1.01]"
+          >
             <ProofLoopLogo />
           </Link>
-          <div className="flex items-center gap-3">
+
+          <nav
+            aria-label="Landing page sections"
+            className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-[#0D1322]/90 border border-slate-800/90"
+          >
             <a
               href="#how-it-works"
-              className="hidden sm:inline-block text-sm text-slate-400 hover:text-slate-100 transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-slate-800/60 transition-all duration-200"
             >
               How it works
             </a>
             <a
               href="#example-map"
-              className="hidden sm:inline-block text-sm text-slate-400 hover:text-slate-100 transition-colors"
+              className="px-3 py-1.5 rounded-lg text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-slate-800/60 transition-all duration-200"
             >
               Skill Map
             </a>
+            <Link
+              to="/skill-graph"
+              className="px-3 py-1.5 rounded-lg text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-slate-800/60 transition-all duration-200"
+            >
+              Interactive Graph
+            </Link>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={handleExploreDemo}
               disabled={loadingDemo}
-              className="px-3.5 py-1.5 rounded-lg border border-slate-700 hover:border-slate-500 text-sm font-medium text-slate-200 transition-colors"
+              className="px-3.5 py-1.5 rounded-xl border border-slate-700 bg-[#0D1322]/80 hover:border-slate-500 hover:bg-slate-800/70 text-xs sm:text-sm font-medium text-slate-200 transition-all duration-200"
             >
               {loadingDemo ? 'Loading...' : 'Explore Demo'}
             </button>
             <Link
               to="/upload"
-              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"
+              className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-medium shadow-md shadow-blue-600/20 transition-all duration-200"
             >
               Build Profile
             </Link>
           </div>
         </div>
       </header>
+
+      <main id="landing-main" tabIndex={-1} className="focus:outline-none">
 
       {/* 1. Hero Section */}
       <section className="relative overflow-hidden bg-grid-subtle border-b border-slate-800/70">
@@ -386,6 +412,7 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </section>
+      </main>
 
       {/* 7. Footer */}
       <footer className="border-t border-slate-800/70 py-8 px-4 sm:px-6">

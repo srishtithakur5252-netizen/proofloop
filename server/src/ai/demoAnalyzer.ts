@@ -6,6 +6,7 @@ import {
   challengeEvaluationSchema,
 } from '../schemas/challengeSchemas.js';
 import { SupportedLanguage } from '../schemas/submissionSchemas.js';
+import { detectPromptInjectionIndicators } from '../utils/security.js';
 
 interface MatchedRule {
   conceptName: string;
@@ -140,30 +141,48 @@ function detectJavaRules(lines: string[], code: string): MatchedRule[] {
     });
   }
 
-  // Check Java recursion by seeing if a non-main method calls itself
-  const methodNames = [...code.matchAll(/\b(?:int|double|boolean|String|void)\s+([a-zA-Z_]\w*)\s*\(/g)]
-    .map((m) => m[1])
-    .filter((name) => name !== 'main');
+  // Check Java recursion by tracking brace scope of each non-main method
+  const methodNames = [
+    ...new Set(
+      [...code.matchAll(/\b(?:int|double|boolean|String|void)\s+([a-zA-Z_]\w*)\s*\(/g)]
+        .map((m) => m[1])
+        .filter((name) => name !== 'main')
+    ),
+  ];
   for (const fnName of methodNames) {
-    const callRegex = new RegExp(`\\b${fnName}\\s*\\(`);
+    const defRegex = new RegExp(`\\b${fnName}\\s*\\([^)]*\\)\\s*\\{`);
+    const selfCallRegex = new RegExp(`(?<!\\.)\\b${fnName}\\s*\\(`);
     let defIndex = -1;
+    let braceDepth = 0;
+
     for (let i = 0; i < lines.length; i++) {
-      if (new RegExp(`\\b${fnName}\\s*\\([^)]*\\)\\s*\\{`).test(lines[i])) {
+      const line = lines[i];
+      if (defIndex < 0 && defRegex.test(line)) {
         defIndex = i;
-      } else if (defIndex >= 0 && i > defIndex && callRegex.test(lines[i])) {
-        rules.push({
-          conceptName: 'Recursive Method Execution',
-          conceptDescription: `Method ${fnName} invokes itself recursively.`,
-          skill: 'Java Recursion',
-          status: 'demonstrated',
-          confidence: 'medium',
-          explanation: `Defines recursive calls to ${fnName}() inside its own body.`,
-          whySupports: 'Direct self-invocation pattern appears in the method definition.',
-          startLine: defIndex + 1,
-          endLine: Math.min(lines.length, i + 1),
-          excerpt: lines.slice(defIndex, i + 1).join('\n').trimEnd(),
-        });
-        break;
+        braceDepth = (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
+        continue;
+      }
+      if (defIndex >= 0) {
+        if (braceDepth > 0 && selfCallRegex.test(line)) {
+          rules.push({
+            conceptName: 'Recursive Method Execution',
+            conceptDescription: `Method ${fnName} invokes itself recursively.`,
+            skill: 'Java Recursion',
+            status: 'demonstrated',
+            confidence: 'medium',
+            explanation: `Defines recursive calls to ${fnName}() inside its own body.`,
+            whySupports: 'Direct self-invocation pattern appears inside the method scope.',
+            startLine: defIndex + 1,
+            endLine: Math.min(lines.length, i + 1),
+            excerpt: lines.slice(defIndex, i + 1).join('\n').trimEnd(),
+          });
+          break;
+        }
+        braceDepth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
+        if (braceDepth <= 0) {
+          defIndex = -1;
+          braceDepth = 0;
+        }
       }
     }
   }
@@ -700,6 +719,15 @@ export function runDemoSubmissionAnalysis(params: {
 
   const demonstratedCount = skillEvidence.filter((s) => s.status === 'demonstrated').length;
 
+  const injectionFlags = detectPromptInjectionIndicators([
+    params.projectName,
+    params.filename,
+    params.description,
+    params.codeContent,
+  ]);
+  const baseUncertainty =
+    'Demo Mode Analysis: Deterministic local pattern inspection. Configure GEMINI_API_KEY on the server for live Gemini AI evidence reasoning.';
+
   const result: AIAnalysisResponse = {
     projectSummary: `Offline Demo Analyzer inspected ${params.filename} (${params.language}, ${lines.length} lines) for "${params.projectName}" and extracted ${concepts.length} verifiable code concept(s).`,
     language: params.language,
@@ -716,7 +744,9 @@ export function runDemoSubmissionAnalysis(params: {
         'Single-file submissions do not establish mastery across larger multi-module systems.',
       ],
       uncertaintyNote:
-        'Demo Mode Analysis: Deterministic local pattern inspection. Configure GEMINI_API_KEY on the server for live Gemini AI evidence reasoning.',
+        injectionFlags.length > 0
+          ? `${baseUncertainty} [Security notice: Instruction-like comments/strings were detected and ignored as untrusted data.]`
+          : baseUncertainty,
     },
     potentialGaps,
     recommendations,

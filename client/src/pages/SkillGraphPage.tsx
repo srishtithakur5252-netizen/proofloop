@@ -291,6 +291,7 @@ export const SkillGraphPage: React.FC = () => {
                 <button
                   key={node.id}
                   type="button"
+                  aria-pressed={node.id === selectedCluster?.id}
                   onClick={() => handleSelectCluster(node.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
                     node.id === selectedCluster?.id

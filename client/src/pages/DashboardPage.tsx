@@ -355,12 +355,12 @@ export const DashboardPage: React.FC = () => {
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
-                  <th className="py-3 pr-4 font-medium">Project</th>
-                  <th className="py-3 px-4 font-medium">Language</th>
-                  <th className="py-3 px-4 font-medium">Date</th>
-                  <th className="py-3 px-4 font-medium">Status</th>
-                  <th className="py-3 px-4 font-medium">Skills Detected</th>
-                  <th className="py-3 pl-4 font-medium text-right">Actions</th>
+                  <th scope="col" className="py-3 pr-4 font-medium">Project</th>
+                  <th scope="col" className="py-3 px-4 font-medium">Language</th>
+                  <th scope="col" className="py-3 px-4 font-medium">Date</th>
+                  <th scope="col" className="py-3 px-4 font-medium">Status</th>
+                  <th scope="col" className="py-3 px-4 font-medium">Skills Detected</th>
+                  <th scope="col" className="py-3 pl-4 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">

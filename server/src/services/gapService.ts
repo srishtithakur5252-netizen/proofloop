@@ -2,7 +2,11 @@ import { DBInstance } from '../database/db.js';
 import { DEMO_STUDENT_ID } from '../database/seed.js';
 import { resolveTaxonomySkill } from '../database/taxonomy.js';
 import { AIAnalysisResponse } from '../schemas/aiSchemas.js';
-import { getSkillsCatalogAndGraph, listDeclaredSkills } from './skillService.js';
+import {
+  SkillSummaryDTO,
+  getSkillsCatalogAndGraph,
+  listDeclaredSkills,
+} from './skillService.js';
 
 export interface EvidenceGapDTO {
   id: number;
@@ -23,14 +27,15 @@ export interface EvidenceGapDTO {
 
 export function detectEvidenceGaps(
   db: DBInstance,
-  studentId = DEMO_STUDENT_ID
+  studentId = DEMO_STUDENT_ID,
+  precomputedSkills?: SkillSummaryDTO[]
 ): {
   declaredSkills: ReturnType<typeof listDeclaredSkills>;
   verifiedSkillCount: number;
   partialSkillCount: number;
   gaps: EvidenceGapDTO[];
 } {
-  const { skills } = getSkillsCatalogAndGraph(db, studentId);
+  const skills = precomputedSkills ?? getSkillsCatalogAndGraph(db, studentId).skills;
   const declaredSkills = listDeclaredSkills(db, studentId) as Array<{
     id: number;
     skillId: number;
@@ -46,7 +51,8 @@ export function detectEvidenceGaps(
       `SELECT id, project_name AS projectName, analysis_json AS analysisJson
        FROM submissions
        WHERE student_id = ? AND analysis_status = 'completed' AND analysis_json IS NOT NULL
-       ORDER BY created_at DESC`
+       ORDER BY created_at DESC
+       LIMIT 25`
     )
     .all(studentId) as Array<{ id: number; projectName: string; analysisJson: string }>;
 
@@ -80,7 +86,6 @@ export function detectEvidenceGaps(
   const gaps: EvidenceGapDTO[] = [];
   const addedSkillIds = new Set<number>();
 
-  // 1. Check declared skills first
   for (const decl of declaredSkills) {
     const sk = skills.find((s) => s.id === decl.skillId);
     if (!sk) continue;
@@ -136,7 +141,6 @@ export function detectEvidenceGaps(
     }
   }
 
-  // 2. Partial evidence skills even if not declared
   for (const sk of skills) {
     if (addedSkillIds.has(sk.id)) continue;
     if (sk.visualStatus === 'partial_evidence') {
@@ -161,7 +165,6 @@ export function detectEvidenceGaps(
     }
   }
 
-  // 3. AI-identified potential gaps from recent submissions
   for (const [skillId, hint] of potentialGapHints.entries()) {
     if (addedSkillIds.has(skillId)) continue;
     const sk = skills.find((s) => s.id === skillId);

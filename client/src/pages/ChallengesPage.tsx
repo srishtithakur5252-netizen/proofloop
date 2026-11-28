@@ -228,7 +228,9 @@ export const ChallengesPage: React.FC = () => {
           <select
             aria-label="Challenge difficulty"
             value={genDifficulty}
-            onChange={(e) => setGenDifficulty(e.target.value as any)}
+            onChange={(e) =>
+              setGenDifficulty(e.target.value as ChallengeDTO['difficulty'])
+            }
             className="px-3 py-2 rounded-xl bg-[#0D1322] border border-slate-800 text-xs sm:text-sm text-slate-200 focus:border-blue-500 focus:outline-none"
           >
             <option value="beginner">Beginner</option>

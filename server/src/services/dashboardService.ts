@@ -4,7 +4,7 @@ import { DEMO_STUDENT_ID } from '../database/seed.js';
 import { listChallenges } from './challengeService.js';
 import { detectEvidenceGaps } from './gapService.js';
 import { getSkillsCatalogAndGraph } from './skillService.js';
-import { listSubmissions } from './submissionService.js';
+import { countSubmissions, listSubmissionSummaries } from './submissionService.js';
 
 export interface DashboardSkillOverviewItem {
   label: string;
@@ -29,9 +29,11 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
     bio: string;
   };
 
-  const submissions = listSubmissions(db, studentId);
+  const totalProjectsSubmitted = countSubmissions(db, studentId);
+  const recentSubmissions = listSubmissionSummaries(db, studentId, 6);
   const { skills } = getSkillsCatalogAndGraph(db, studentId);
-  const gapReport = detectEvidenceGaps(db, studentId);
+  // Reuse precomputed `skills` to avoid duplicate taxonomy/evidence queries
+  const gapReport = detectEvidenceGaps(db, studentId, skills);
   const challenges = listChallenges(db, studentId);
 
   const skillsWithEvidenceCount = skills.filter(
@@ -39,16 +41,29 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
   ).length;
   const completedChallengesCount = challenges.filter((c) => c.status === 'completed').length;
 
-  // Build the 8 dashboard skill overview tiles strictly from stored skill evidence records
   const overviewMapping: Array<{ label: string; slugs: string[]; clusterId: string }> = [
     {
       label: 'Java',
-      slugs: ['java-variables-data-types', 'java-conditional-statements', 'java-loops', 'java-methods', 'java-strings', 'java-recursion'],
+      slugs: [
+        'java-variables-data-types',
+        'java-conditional-statements',
+        'java-loops',
+        'java-methods',
+        'java-strings',
+        'java-recursion',
+      ],
       clusterId: 'java',
     },
     {
       label: 'Python',
-      slugs: ['python-variables', 'python-conditional-statements', 'python-loops', 'python-functions', 'python-recursion', 'python-file-handling'],
+      slugs: [
+        'python-variables',
+        'python-conditional-statements',
+        'python-loops',
+        'python-functions',
+        'python-recursion',
+        'python-file-handling',
+      ],
       clusterId: 'python',
     },
     {
@@ -58,12 +73,21 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
     },
     {
       label: 'CSS',
-      slugs: ['frontend-css-styling', 'frontend-flexbox', 'frontend-css-grid', 'frontend-responsive-design'],
+      slugs: [
+        'frontend-css-styling',
+        'frontend-flexbox',
+        'frontend-css-grid',
+        'frontend-responsive-design',
+      ],
       clusterId: 'frontend',
     },
     {
       label: 'JavaScript',
-      slugs: ['frontend-js-fundamentals', 'frontend-dom-manipulation', 'frontend-api-integration'],
+      slugs: [
+        'frontend-js-fundamentals',
+        'frontend-dom-manipulation',
+        'frontend-api-integration',
+      ],
       clusterId: 'frontend',
     },
     {
@@ -83,8 +107,13 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
     },
   ];
 
+  const skillBySlug = new Map(skills.map((s) => [s.slug, s]));
+
   const skillOverview: DashboardSkillOverviewItem[] = overviewMapping.map((item) => {
-    const matchedSkills = skills.filter((s) => item.slugs.includes(s.slug));
+    const matchedSkills = item.slugs
+      .map((slug) => skillBySlug.get(slug))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
     const demonstrated = matchedSkills.filter((s) => s.visualStatus === 'evidence_available').length;
     const partial = matchedSkills.filter((s) => s.visualStatus === 'partial_evidence').length;
     const totalEv = matchedSkills.reduce((sum, s) => sum + s.evidenceCount, 0);
@@ -116,7 +145,6 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
     };
   });
 
-  // Derive AI Insight directly from real stored evidence & gaps
   const topDemonstrated = skills
     .filter((s) => s.visualStatus === 'evidence_available')
     .slice(0, 3)
@@ -136,23 +164,13 @@ export function getDashboardOverview(db: DBInstance, studentId = DEMO_STUDENT_ID
   return {
     student,
     summary: {
-      projectsSubmitted: submissions.length,
+      projectsSubmitted: totalProjectsSubmitted,
       skillsWithEvidence: skillsWithEvidenceCount,
       evidenceGaps: gapReport.gaps.length,
       challengesCompleted: completedChallengesCount,
     },
     skillOverview,
-    recentSubmissions: submissions.slice(0, 6).map((s) => ({
-      id: s.id,
-      projectName: s.projectName,
-      language: s.language,
-      filename: s.filename,
-      createdAt: s.createdAt,
-      analysisStatus: s.analysisStatus,
-      analysisMode: s.analysisMode,
-      isDemoSample: s.isDemoSample,
-      skillsDetected: s.skillsDetected,
-    })),
+    recentSubmissions,
     aiInsight,
     topGap: topGap ?? null,
     recommendedChallenge,

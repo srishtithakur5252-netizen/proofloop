@@ -32,21 +32,21 @@ export const EXTENSION_TO_LANGUAGE: Record<string, SupportedLanguage> = {
 
 export const MAX_CODE_BYTES = 102400; // 100 KB
 
-export const createSubmissionSchema = z.object({
+export const createSubmissionSchema = z.strictObject({
   projectName: z
     .string()
     .trim()
     .min(2, 'Project name must be at least 2 characters.')
     .max(120, 'Project name must be 120 characters or fewer.'),
   language: z.enum(SUPPORTED_LANGUAGES, {
-    errorMap: () => ({ message: 'Unsupported programming language selected.' }),
+    message: 'Unsupported programming language selected.',
   }),
   filename: z
     .string()
     .trim()
     .min(1, 'Filename is required.')
     .max(120, 'Filename must be 120 characters or fewer.')
-    .regex(/^[a-zA-Z0-9._-]+$/, 'Filename contains invalid characters.'),
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/, 'Filename contains invalid characters.'),
   description: z
     .string()
     .trim()
@@ -64,4 +64,10 @@ export const createSubmissionSchema = z.object({
     }),
 });
 
+export const paginationQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+  offset: z.coerce.number().int().min(0).max(10000).optional().default(0),
+});
+
 export type CreateSubmissionInput = z.infer<typeof createSubmissionSchema>;
+export type PaginationQuery = z.infer<typeof paginationQuerySchema>;

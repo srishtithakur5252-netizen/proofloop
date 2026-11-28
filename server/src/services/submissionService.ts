@@ -9,6 +9,14 @@ import { resolveTaxonomySkill } from '../database/taxonomy.js';
 import { AIAnalysisResponse } from '../schemas/aiSchemas.js';
 import { CreateSubmissionInput, SupportedLanguage } from '../schemas/submissionSchemas.js';
 
+export interface DetectedSkillBadge {
+  skillId: number;
+  skillSlug: string;
+  skillName: string;
+  status: string;
+  confidence: string;
+}
+
 export interface SubmissionDTO {
   id: number;
   studentId: number;
@@ -25,20 +33,70 @@ export interface SubmissionDTO {
   isDemoSample: boolean;
   analyzedAt: string | null;
   createdAt: string;
-  skillsDetected: Array<{
-    skillId: number;
-    skillSlug: string;
-    skillName: string;
-    status: string;
-    confidence: string;
-  }>;
+  skillsDetected: DetectedSkillBadge[];
 }
 
-function mapSubmissionRow(db: DBInstance, row: any): SubmissionDTO {
-  const detected = db
+export interface SubmissionSummaryDTO {
+  id: number;
+  projectName: string;
+  language: SupportedLanguage;
+  filename: string;
+  createdAt: string;
+  analysisStatus: SubmissionDTO['analysisStatus'];
+  analysisMode: SubmissionDTO['analysisMode'];
+  isDemoSample: boolean;
+  skillsDetected: DetectedSkillBadge[];
+}
+
+interface SubmissionRow {
+  id: number;
+  student_id: number;
+  project_name: string;
+  language: SupportedLanguage;
+  filename: string;
+  description: string;
+  code_content: string;
+  analysis_status: SubmissionDTO['analysisStatus'];
+  analysis_mode: SubmissionDTO['analysisMode'];
+  analysis_stage: string;
+  analysis_error: string | null;
+  analysis_json: string | null;
+  is_demo_sample: number;
+  analyzed_at: string | null;
+  created_at: string;
+}
+
+interface SubmissionSummaryRow {
+  id: number;
+  project_name: string;
+  language: SupportedLanguage;
+  filename: string;
+  created_at: string;
+  analysis_status: SubmissionDTO['analysisStatus'];
+  analysis_mode: SubmissionDTO['analysisMode'];
+  is_demo_sample: number;
+}
+
+interface DetectedSkillRow extends DetectedSkillBadge {
+  submissionId: number;
+}
+
+/**
+ * Fetches detected skills for multiple submission IDs in a single SQL query (eliminating N+1 queries).
+ */
+function fetchDetectedSkillsBatch(
+  db: DBInstance,
+  submissionIds: number[]
+): Map<number, DetectedSkillBadge[]> {
+  const result = new Map<number, DetectedSkillBadge[]>();
+  if (submissionIds.length === 0) return result;
+
+  const placeholders = submissionIds.map(() => '?').join(', ');
+  const rows = db
     .prepare(
       `
       SELECT
+        er.submission_id AS submissionId,
         er.skill_id AS skillId,
         sk.slug AS skillSlug,
         sk.name AS skillName,
@@ -46,12 +104,31 @@ function mapSubmissionRow(db: DBInstance, row: any): SubmissionDTO {
         er.confidence
       FROM evidence_records er
       JOIN skills sk ON sk.id = er.skill_id
-      WHERE er.submission_id = ?
+      WHERE er.submission_id IN (${placeholders})
       ORDER BY er.id ASC
     `
     )
-    .all(row.id) as SubmissionDTO['skillsDetected'];
+    .all(...submissionIds) as DetectedSkillRow[];
 
+  for (const row of rows) {
+    const list = result.get(row.submissionId) ?? [];
+    list.push({
+      skillId: row.skillId,
+      skillSlug: row.skillSlug,
+      skillName: row.skillName,
+      status: row.status,
+      confidence: row.confidence,
+    });
+    result.set(row.submissionId, list);
+  }
+
+  return result;
+}
+
+function hydrateSubmissionRow(
+  row: SubmissionRow,
+  detectedSkills: DetectedSkillBadge[]
+): SubmissionDTO {
   let parsedAnalysis: AIAnalysisResponse | null = null;
   if (row.analysis_json) {
     try {
@@ -77,15 +154,68 @@ function mapSubmissionRow(db: DBInstance, row: any): SubmissionDTO {
     isDemoSample: Boolean(row.is_demo_sample),
     analyzedAt: row.analyzed_at ?? null,
     createdAt: row.created_at,
-    skillsDetected: detected,
+    skillsDetected: detectedSkills,
   };
 }
 
-export function listSubmissions(db: DBInstance, studentId = DEMO_STUDENT_ID): SubmissionDTO[] {
+export function countSubmissions(db: DBInstance, studentId = DEMO_STUDENT_ID): number {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS count FROM submissions WHERE student_id = ?`)
+    .get(studentId) as { count: number };
+  return row.count;
+}
+
+export function listSubmissionSummaries(
+  db: DBInstance,
+  studentId = DEMO_STUDENT_ID,
+  limit = 6
+): SubmissionSummaryDTO[] {
   const rows = db
-    .prepare(`SELECT * FROM submissions WHERE student_id = ? ORDER BY created_at DESC, id DESC`)
-    .all(studentId);
-  return rows.map((r) => mapSubmissionRow(db, r));
+    .prepare(
+      `SELECT id, project_name, language, filename, created_at, analysis_status, analysis_mode, is_demo_sample
+       FROM submissions
+       WHERE student_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`
+    )
+    .all(studentId, limit) as SubmissionSummaryRow[];
+
+  const skillsMap = fetchDetectedSkillsBatch(
+    db,
+    rows.map((r) => r.id)
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectName: row.project_name,
+    language: row.language,
+    filename: row.filename,
+    createdAt: row.created_at,
+    analysisStatus: row.analysis_status,
+    analysisMode: row.analysis_mode,
+    isDemoSample: Boolean(row.is_demo_sample),
+    skillsDetected: skillsMap.get(row.id) ?? [],
+  }));
+}
+
+export function listSubmissions(
+  db: DBInstance,
+  studentId = DEMO_STUDENT_ID,
+  limit = 50,
+  offset = 0
+): SubmissionDTO[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM submissions WHERE student_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+    )
+    .all(studentId, limit, offset) as SubmissionRow[];
+
+  const skillsMap = fetchDetectedSkillsBatch(
+    db,
+    rows.map((r) => r.id)
+  );
+
+  return rows.map((r) => hydrateSubmissionRow(r, skillsMap.get(r.id) ?? []));
 }
 
 export function getSubmissionById(
@@ -95,9 +225,11 @@ export function getSubmissionById(
 ): SubmissionDTO | null {
   const row = db
     .prepare(`SELECT * FROM submissions WHERE id = ? AND student_id = ?`)
-    .get(submissionId, studentId);
+    .get(submissionId, studentId) as SubmissionRow | undefined;
   if (!row) return null;
-  return mapSubmissionRow(db, row);
+
+  const skillsMap = fetchDetectedSkillsBatch(db, [row.id]);
+  return hydrateSubmissionRow(row, skillsMap.get(row.id) ?? []);
 }
 
 export function createSubmission(

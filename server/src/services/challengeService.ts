@@ -12,6 +12,23 @@ import {
 } from '../schemas/challengeSchemas.js';
 import { detectEvidenceGaps } from './gapService.js';
 
+export interface CriterionEvaluationItem {
+  criterion: string;
+  met: boolean;
+  observation: string;
+}
+
+export interface LatestChallengeSubmissionDTO {
+  id: number;
+  language: string;
+  filename: string;
+  passed: boolean;
+  feedback: string;
+  criteriaResults: CriterionEvaluationItem[];
+  analysisMode: string;
+  createdAt: string;
+}
+
 export interface ChallengeDTO {
   id: number;
   studentId: number;
@@ -31,29 +48,91 @@ export interface ChallengeDTO {
   generatedMode: 'live' | 'demo';
   isDemoSample: boolean;
   createdAt: string;
-  latestSubmission: {
-    id: number;
-    language: string;
-    filename: string;
-    passed: boolean;
-    feedback: string;
-    criteriaResults: Array<{ criterion: string; met: boolean; observation: string }>;
-    analysisMode: string;
-    createdAt: string;
-  } | null;
+  latestSubmission: LatestChallengeSubmissionDTO | null;
 }
 
-function mapChallengeRow(db: DBInstance, row: any): ChallengeDTO {
-  const latestSub = db
-    .prepare(
-      `SELECT id, language, filename, passed, feedback, criteria_results_json AS criteriaResultsJson,
-              analysis_mode AS analysisMode, created_at AS createdAt
-       FROM challenge_submissions
-       WHERE challenge_id = ?
-       ORDER BY id DESC LIMIT 1`
-    )
-    .get(row.id) as any;
+interface ChallengeRow {
+  id: number;
+  student_id: number;
+  skill_id: number;
+  skill_slug: string;
+  skill_name: string;
+  title: string;
+  skill_tested: string;
+  problem_statement: string;
+  requirements_json: string;
+  expected_learning_outcome: string;
+  difficulty: ChallengeDTO['difficulty'];
+  acceptance_criteria_json: string;
+  hints_json: string;
+  status: ChallengeDTO['status'];
+  starter_language: string;
+  generated_mode: ChallengeDTO['generatedMode'];
+  is_demo_sample: number;
+  created_at: string;
+}
 
+interface LatestChallengeSubRow {
+  id: number;
+  challengeId: number;
+  language: string;
+  filename: string;
+  passed: number;
+  feedback: string;
+  criteriaResultsJson: string;
+  analysisMode: string;
+  createdAt: string;
+}
+
+function fetchLatestChallengeSubmissionsBatch(
+  db: DBInstance,
+  challengeIds: number[]
+): Map<number, LatestChallengeSubmissionDTO> {
+  const result = new Map<number, LatestChallengeSubmissionDTO>();
+  if (challengeIds.length === 0) return result;
+
+  const placeholders = challengeIds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT
+         cs.id,
+         cs.challenge_id AS challengeId,
+         cs.language,
+         cs.filename,
+         cs.passed,
+         cs.feedback,
+         cs.criteria_results_json AS criteriaResultsJson,
+         cs.analysis_mode AS analysisMode,
+         cs.created_at AS createdAt
+       FROM challenge_submissions cs
+       INNER JOIN (
+         SELECT challenge_id, MAX(id) AS maxId
+         FROM challenge_submissions
+         WHERE challenge_id IN (${placeholders})
+         GROUP BY challenge_id
+       ) latest ON cs.id = latest.maxId`
+    )
+    .all(...challengeIds) as LatestChallengeSubRow[];
+
+  for (const row of rows) {
+    result.set(row.challengeId, {
+      id: row.id,
+      language: row.language,
+      filename: row.filename,
+      passed: Boolean(row.passed),
+      feedback: row.feedback,
+      criteriaResults: JSON.parse(row.criteriaResultsJson) as CriterionEvaluationItem[],
+      analysisMode: row.analysisMode,
+      createdAt: row.createdAt,
+    });
+  }
+  return result;
+}
+
+function hydrateChallengeRow(
+  row: ChallengeRow,
+  latestSubmission: LatestChallengeSubmissionDTO | null
+): ChallengeDTO {
   return {
     id: row.id,
     studentId: row.student_id,
@@ -63,28 +142,17 @@ function mapChallengeRow(db: DBInstance, row: any): ChallengeDTO {
     title: row.title,
     skillTested: row.skill_tested,
     problemStatement: row.problem_statement,
-    requirements: JSON.parse(row.requirements_json),
+    requirements: JSON.parse(row.requirements_json) as string[],
     expectedLearningOutcome: row.expected_learning_outcome,
     difficulty: row.difficulty,
-    acceptanceCriteria: JSON.parse(row.acceptance_criteria_json),
-    hints: JSON.parse(row.hints_json),
+    acceptanceCriteria: JSON.parse(row.acceptance_criteria_json) as string[],
+    hints: JSON.parse(row.hints_json) as string[],
     status: row.status,
     starterLanguage: row.starter_language,
     generatedMode: row.generated_mode,
     isDemoSample: Boolean(row.is_demo_sample),
     createdAt: row.created_at,
-    latestSubmission: latestSub
-      ? {
-          id: latestSub.id,
-          language: latestSub.language,
-          filename: latestSub.filename,
-          passed: Boolean(latestSub.passed),
-          feedback: latestSub.feedback,
-          criteriaResults: JSON.parse(latestSub.criteriaResultsJson),
-          analysisMode: latestSub.analysisMode,
-          createdAt: latestSub.createdAt,
-        }
-      : null,
+    latestSubmission,
   };
 }
 
@@ -97,8 +165,13 @@ export function listChallenges(db: DBInstance, studentId = DEMO_STUDENT_ID): Cha
        WHERE c.student_id = ?
        ORDER BY CASE c.status WHEN 'in_progress' THEN 0 WHEN 'not_started' THEN 1 ELSE 2 END, c.id DESC`
     )
-    .all(studentId);
-  return rows.map((r) => mapChallengeRow(db, r));
+    .all(studentId) as ChallengeRow[];
+
+  const latestMap = fetchLatestChallengeSubmissionsBatch(
+    db,
+    rows.map((r) => r.id)
+  );
+  return rows.map((r) => hydrateChallengeRow(r, latestMap.get(r.id) ?? null));
 }
 
 export function getChallengeById(
@@ -113,8 +186,11 @@ export function getChallengeById(
        JOIN skills sk ON sk.id = c.skill_id
        WHERE c.id = ? AND c.student_id = ?`
     )
-    .get(challengeId, studentId);
-  return row ? mapChallengeRow(db, row) : null;
+    .get(challengeId, studentId) as ChallengeRow | undefined;
+
+  if (!row) return null;
+  const latestMap = fetchLatestChallengeSubmissionsBatch(db, [row.id]);
+  return hydrateChallengeRow(row, latestMap.get(row.id) ?? null);
 }
 
 export function setChallengeStatus(
@@ -284,7 +360,6 @@ export async function submitChallengeSolution(
 
       const insertedSkills = new Set<number>();
 
-      // Ensure target skill of challenge receives verified evidence if demonstrated items exist
       for (const ev of evaluation.demonstratedEvidence) {
         const resolved = resolveTaxonomySkill(ev.skill, input.language);
         const skillId = resolved ? skillIdBySlug.get(resolved.slug) : undefined;

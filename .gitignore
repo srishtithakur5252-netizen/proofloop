@@ -5,8 +5,10 @@ build/
 *.db
 *.db-shm
 *.db-wal
+*.tsbuildinfo
 client/dist/
 server/dist/
 server/data/
 coverage/
 .DS_Store
+.vercel

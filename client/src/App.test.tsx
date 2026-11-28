@@ -323,11 +323,26 @@ describe('ProofLoop Frontend Application', () => {
     );
   });
 
-  it('renders Landing Page with hero copy and CTAs', () => {
+  it('renders Landing Page with hero copy, skip link, and CTAs', () => {
     renderAt('/');
+    expect(screen.getByText('Skip to main content')).toBeInTheDocument();
     expect(screen.getByText('Your skills deserve proof.')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: /Build My Skill Profile/i }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: /Explore Demo/i }).length).toBeGreaterThan(0);
+  });
+
+  it('supports keyboard Escape dismissal on Reset Demo confirmation dialog', async () => {
+    const user = userEvent.setup();
+    renderAt('/dashboard');
+    await waitFor(() => {
+      expect(screen.getByText('Welcome back, Alex.')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /Reset Demo/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('displays Dashboard metrics, skill overview, and recent submissions', async () => {
@@ -345,7 +360,7 @@ describe('ProofLoop Frontend Application', () => {
     const user = userEvent.setup();
     renderAt('/upload');
 
-    await user.type(screen.getByLabelText(/Project Name/i), 'Test Project');
+    await user.type(await screen.findByLabelText(/Project Name/i), 'Test Project');
     const filenameInput = screen.getByLabelText(/Filename/i);
     await user.clear(filenameInput);
     await user.type(filenameInput, 'wrong.py');
