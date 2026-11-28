@@ -23,6 +23,10 @@ export class ErrorBoundary extends React.Component<
   }
 
   handleReset = () => {
+    if (this.state.message.includes('dynamically imported module')) {
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, message: '' });
   };
 
