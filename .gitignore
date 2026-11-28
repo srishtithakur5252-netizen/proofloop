@@ -6,6 +6,10 @@ build/
 *.db-shm
 *.db-wal
 *.tsbuildinfo
+.graftcode/
+server/.graftcode/
+gg
+server/gg
 client/dist/
 server/dist/
 server/data/

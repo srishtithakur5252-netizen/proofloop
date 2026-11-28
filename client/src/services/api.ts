@@ -1,4 +1,5 @@
 import { demoFallback } from '../data/demoFallback';
+import { ProofLoopService, isGraftTransportEnabled } from '../graft/config';
 import {
   ChallengeDTO,
   DashboardResponse,
@@ -25,11 +26,28 @@ export class ApiClientError extends Error {
   }
 }
 
+async function tryGraftCall<T>(fn: () => Promise<string>): Promise<T | null> {
+  if (!isGraftTransportEnabled()) return null;
+  try {
+    const rawJson = await fn();
+    return JSON.parse(rawJson) as T;
+  } catch {
+    // Fall back cleanly to REST / static demo when Graftcode Gateway is not active
+    return null;
+  }
+}
+
 async function requestJson<T>(
   path: string,
   init?: RequestInit,
-  fallback?: () => T
+  fallback?: () => T,
+  graftCall?: () => Promise<string>
 ): Promise<T> {
+  if (graftCall) {
+    const viaGraft = await tryGraftCall<T>(graftCall);
+    if (viaGraft !== null) return viaGraft;
+  }
+
   try {
     const res = await fetch(`${API_BASE}${path}`, init);
     const contentType = res.headers.get('content-type') ?? '';
@@ -52,13 +70,29 @@ async function requestJson<T>(
 }
 
 export const api = {
-  getDashboard: () => requestJson<DashboardResponse>('/dashboard', undefined, () => demoFallback.getDashboard()),
+  getDashboard: () =>
+    requestJson<DashboardResponse>(
+      '/dashboard',
+      undefined,
+      () => demoFallback.getDashboard(),
+      () => ProofLoopService.getDashboardJson()
+    ),
 
   listSubmissions: () =>
-    requestJson<{ submissions: SubmissionDTO[] }>('/submissions', undefined, () => demoFallback.listSubmissions()),
+    requestJson<{ submissions: SubmissionDTO[] }>(
+      '/submissions',
+      undefined,
+      () => demoFallback.listSubmissions(),
+      () => ProofLoopService.listSubmissionsJson(50, 0)
+    ),
 
   getSubmission: (id: number) =>
-    requestJson<{ submission: SubmissionDTO }>(`/submissions/${id}`, undefined, () => demoFallback.getSubmission(id)),
+    requestJson<{ submission: SubmissionDTO }>(
+      `/submissions/${id}`,
+      undefined,
+      () => demoFallback.getSubmission(id),
+      () => ProofLoopService.getSubmissionJson(id)
+    ),
 
   createSubmission: (payload: {
     projectName: string;
@@ -74,7 +108,15 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      () => demoFallback.createDemoSubmission(payload)
+      () => demoFallback.createDemoSubmission(payload),
+      () =>
+        ProofLoopService.submitAndAnalyzeCodeJson(
+          payload.projectName,
+          payload.language,
+          payload.filename,
+          payload.description,
+          payload.codeContent
+        )
     ),
 
   uploadSubmissionFile: (formData: FormData) =>
@@ -91,25 +133,45 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mode ? { mode } : {}),
       },
-      () => demoFallback.getSubmission(id)
+      () => demoFallback.getSubmission(id),
+      () => ProofLoopService.getSubmissionJson(id)
     ),
 
-  deleteSubmission: (id: number) =>
-    requestJson<{ deleted: boolean; id: number }>(
+  deleteSubmission: async (id: number): Promise<{ deleted: boolean; id: number }> => {
+    if (isGraftTransportEnabled()) {
+      try {
+        const deleted = await ProofLoopService.deleteSubmission(id);
+        return { deleted, id };
+      } catch {
+        // Fall through to REST fallback
+      }
+    }
+    return requestJson<{ deleted: boolean; id: number }>(
       `/submissions/${id}`,
       { method: 'DELETE' },
       () => ({ deleted: true, id })
-    ),
+    );
+  },
 
   getSkillsAndGraph: () =>
     requestJson<{
       skills: SkillSummaryDTO[];
       clusters: GraphClusterNodeDTO[];
       evidenceRecords: EvidenceRecordDTO[];
-    }>('/skills', undefined, () => demoFallback.getSkillsAndGraph()),
+    }>(
+      '/skills',
+      undefined,
+      () => demoFallback.getSkillsAndGraph(),
+      () => ProofLoopService.getSkillsAndGraphJson()
+    ),
 
   getSkillDetail: (idOrSlug: string | number) =>
-    requestJson<{ skill: SkillSummaryDTO }>(`/skills/${idOrSlug}`),
+    requestJson<{ skill: SkillSummaryDTO }>(
+      `/skills/${idOrSlug}`,
+      undefined,
+      undefined,
+      () => ProofLoopService.getSkillDetailJson(String(idOrSlug))
+    ),
 
   declareSkill: (payload: {
     skillSlug: string;
@@ -123,15 +185,34 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      () => demoFallback.declareSkill(payload)
+      () => demoFallback.declareSkill(payload),
+      () =>
+        ProofLoopService.declareSkillJson(
+          payload.skillSlug,
+          payload.declaredLevel,
+          payload.notes ?? ''
+        )
     ),
 
-  removeDeclaredSkill: (skillId: number) =>
-    requestJson<{ removed: boolean; declaredSkills: DeclaredSkillDTO[] }>(
+  removeDeclaredSkill: async (
+    skillId: number
+  ): Promise<{ removed: boolean; declaredSkills: DeclaredSkillDTO[] }> => {
+    if (isGraftTransportEnabled()) {
+      try {
+        const removed = await ProofLoopService.removeDeclaredSkill(skillId);
+        const gapsJson = await ProofLoopService.getEvidenceGapsJson();
+        const parsed = JSON.parse(gapsJson) as { declaredSkills: DeclaredSkillDTO[] };
+        return { removed, declaredSkills: parsed.declaredSkills };
+      } catch {
+        // Fall through to REST fallback
+      }
+    }
+    return requestJson<{ removed: boolean; declaredSkills: DeclaredSkillDTO[] }>(
       `/skills/declared/${skillId}`,
       { method: 'DELETE' },
       () => demoFallback.removeDeclaredSkill(skillId)
-    ),
+    );
+  },
 
   getGaps: () =>
     requestJson<{
@@ -139,10 +220,20 @@ export const api = {
       verifiedSkillCount: number;
       partialSkillCount: number;
       gaps: EvidenceGapDTO[];
-    }>('/gaps', undefined, () => demoFallback.getGaps()),
+    }>(
+      '/gaps',
+      undefined,
+      () => demoFallback.getGaps(),
+      () => ProofLoopService.getEvidenceGapsJson()
+    ),
 
   listChallenges: () =>
-    requestJson<{ challenges: ChallengeDTO[] }>('/challenges', undefined, () => demoFallback.listChallenges()),
+    requestJson<{ challenges: ChallengeDTO[] }>(
+      '/challenges',
+      undefined,
+      () => demoFallback.listChallenges(),
+      () => ProofLoopService.listChallengesJson()
+    ),
 
   generateChallenge: (payload: {
     skillSlug?: string;
@@ -156,7 +247,12 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      () => demoFallback.generateChallenge(payload)
+      () => demoFallback.generateChallenge(payload),
+      () =>
+        ProofLoopService.generateChallengeJson(
+          payload.skillSlug ?? '',
+          payload.difficulty ?? 'beginner'
+        )
     ),
 
   updateChallengeStatus: (id: number, status: 'not_started' | 'in_progress') =>
@@ -167,7 +263,8 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       },
-      () => demoFallback.updateChallengeStatus(id, status)
+      () => demoFallback.updateChallengeStatus(id, status),
+      status === 'in_progress' ? () => ProofLoopService.startChallengeJson(id) : undefined
     ),
 
   submitChallenge: (
@@ -185,7 +282,14 @@ export const api = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       },
-      () => demoFallback.submitChallenge(id, payload)
+      () => demoFallback.submitChallenge(id, payload),
+      () =>
+        ProofLoopService.submitChallengeSolutionJson(
+          id,
+          payload.language,
+          payload.filename,
+          payload.codeContent
+        )
     ),
 
   resetDemoData: () =>
@@ -196,6 +300,7 @@ export const api = {
         reset: true,
         message: 'Fictional demo profile restored.',
         dashboard: demoFallback.getDashboard(),
-      })
+      }),
+      () => ProofLoopService.resetDemoDataJson()
     ),
 };

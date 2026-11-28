@@ -1,8 +1,18 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      crypto: path.resolve(__dirname, 'src/graft/cryptoShim.ts'),
+      'node:crypto': path.resolve(__dirname, 'src/graft/cryptoShim.ts'),
+    },
+  },
   server: {
     port: 5173,
     proxy: {
@@ -13,7 +23,7 @@ export default defineConfig({
     },
   },
   build: {
-    target: 'es2020',
+    target: 'es2022',
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -22,6 +32,9 @@ export default defineConfig({
           }
           if (id.includes('node_modules/lucide-react')) {
             return 'vendor-icons';
+          }
+          if (id.includes('node_modules/@graft') || id.includes('node_modules/hypertube')) {
+            return 'vendor-graft';
           }
           if (
             id.includes('node_modules/react/') ||

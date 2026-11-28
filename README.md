@@ -68,7 +68,22 @@ GEMINI_MODEL=gemini-2.5-flash
 MAX_UPLOAD_BYTES=102400
 AI_RATE_LIMIT_MAX=30
 AI_RATE_LIMIT_WINDOW_MS=60000
+GRAFTCODE_PROJECT_KEY=
 ```
+
+### Graftcode Gateway Integration (`gg`)
+
+ProofLoop exposes a stateless Graftcode service facade (`ProofLoopService` in `server/src/graftService.ts`) linked to the Graftcode Gateway registry and consumed via `@graft/npm-proofloop-service` (`client/src/graft/config.ts`):
+
+1. Add your `GRAFTCODE_PROJECT_KEY` to `.env`.
+2. Start the Graftcode Gateway (`ws://localhost:8090/ws` + Graftcode Vision UI at `http://localhost:8090`):
+   ```bash
+   npm run dev:graft
+   ```
+3. Verify the live Hypertube stateless contract call:
+   ```bash
+   npm run smoke:graft
+   ```
 
 ### Configuring the Gemini API (Live AI Mode)
 
