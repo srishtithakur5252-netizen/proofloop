@@ -1,9 +1,93 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { SKILL_TAXONOMY } from './taxonomy.js';
 
-export type DBInstance = Database.Database;
+export interface RunResult {
+  changes: number | bigint;
+  lastInsertRowid: number | bigint;
+}
+
+export interface PreparedStatementWrapper {
+  run(...params: unknown[]): RunResult;
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+
+export interface DBInstance {
+  exec(sql: string): void;
+  prepare(sql: string): PreparedStatementWrapper;
+  close(): void;
+}
+
+function normalizePlainRow<T>(row: T): T {
+  if (row && typeof row === 'object') {
+    return { ...(row as Record<string, unknown>) } as T;
+  }
+  return row;
+}
+
+function createDatabaseWrapper(rawDb: DatabaseSync): DBInstance {
+  const statementCache = new Map<string, PreparedStatementWrapper>();
+
+  return {
+    exec(sql: string) {
+      rawDb.exec(sql);
+    },
+    prepare(sql: string): PreparedStatementWrapper {
+      const cached = statementCache.get(sql);
+      if (cached) return cached;
+
+      const stmt = rawDb.prepare(sql);
+      const wrapped: PreparedStatementWrapper = {
+        run(...params: unknown[]): RunResult {
+          if (
+            params.length === 1 &&
+            params[0] !== null &&
+            typeof params[0] === 'object' &&
+            !Array.isArray(params[0]) &&
+            !(params[0] instanceof Uint8Array)
+          ) {
+            return stmt.run(params[0] as Record<string, SQLInputValue>);
+          }
+          return stmt.run(...(params as SQLInputValue[]));
+        },
+        get(...params: unknown[]): unknown {
+          const res =
+            params.length === 1 &&
+            params[0] !== null &&
+            typeof params[0] === 'object' &&
+            !Array.isArray(params[0]) &&
+            !(params[0] instanceof Uint8Array)
+              ? stmt.get(params[0] as Record<string, SQLInputValue>)
+              : stmt.get(...(params as SQLInputValue[]));
+          return normalizePlainRow(res);
+        },
+        all(...params: unknown[]): unknown[] {
+          const rows =
+            params.length === 1 &&
+            params[0] !== null &&
+            typeof params[0] === 'object' &&
+            !Array.isArray(params[0]) &&
+            !(params[0] instanceof Uint8Array)
+              ? stmt.all(params[0] as Record<string, SQLInputValue>)
+              : stmt.all(...(params as SQLInputValue[]));
+          return rows.map((r) => normalizePlainRow(r));
+        },
+      };
+
+      // Cache prepared statements for fast repeated execution without re-parsing SQL
+      if (statementCache.size < 128) {
+        statementCache.set(sql, wrapped);
+      }
+      return wrapped;
+    },
+    close() {
+      statementCache.clear();
+      rawDb.close();
+    },
+  };
+}
 
 export function initializeDatabase(dbPath: string): DBInstance {
   if (dbPath !== ':memory:') {
@@ -11,10 +95,12 @@ export function initializeDatabase(dbPath: string): DBInstance {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  const db = new Database(dbPath);
-  db.pragma('foreign_keys = ON');
+  const rawDb = new DatabaseSync(dbPath);
+  const db = createDatabaseWrapper(rawDb);
+
+  db.exec('PRAGMA foreign_keys = ON;');
   if (dbPath !== ':memory:') {
-    db.pragma('journal_mode = WAL');
+    db.exec('PRAGMA journal_mode = WAL;');
   }
 
   createSchema(db);
@@ -158,15 +244,44 @@ export function syncTaxonomy(db: DBInstance): void {
       display_order = excluded.display_order
   `);
 
-  const tx = db.transaction(() => {
+  runInTransaction(db, () => {
     for (const skill of SKILL_TAXONOMY) {
-      upsert.run(skill);
+      upsert.run({
+        slug: skill.slug,
+        name: skill.name,
+        category: skill.category,
+        graphCluster: skill.graphCluster,
+        description: skill.description,
+        displayOrder: skill.displayOrder,
+      });
     }
   });
-  tx();
 }
 
+let transactionDepth = 0;
+
 export function runInTransaction<T>(db: DBInstance, fn: () => T): T {
-  const tx = db.transaction(fn);
-  return tx();
+  const isOuter = transactionDepth === 0;
+  if (isOuter) {
+    db.exec('BEGIN IMMEDIATE;');
+  }
+  transactionDepth++;
+  try {
+    const result = fn();
+    transactionDepth--;
+    if (isOuter) {
+      db.exec('COMMIT;');
+    }
+    return result;
+  } catch (err) {
+    transactionDepth--;
+    if (isOuter) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure if connection closed
+      }
+    }
+    throw err;
+  }
 }
